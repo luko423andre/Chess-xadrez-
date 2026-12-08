@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#17202b">
+<title>Xadrez — Partida</title>
+<style>
+:root{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#eef2f6;background:#101820}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at top,#253748,#101820 65%);padding:22px}
+main{max-width:900px;margin:auto}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(1.5rem,4vw,2.2rem);margin:0}.sub{color:#aebdca;margin:.35rem 0 1rem}
+.panel{background:#1b2935;border:1px solid #344858;border-radius:16px;padding:16px;box-shadow:0 12px 30px #0003}
+.game{display:grid;grid-template-columns:minmax(280px, min(72vw,560px)) minmax(190px,1fr);gap:18px;align-items:start}
+#board{display:grid;grid-template-columns:repeat(8,1fr);aspect-ratio:1;border:5px solid #324453;border-radius:8px;overflow:hidden;touch-action:manipulation}
+.square{border:0;border-radius:0;display:grid;place-items:center;position:relative;min-width:0;padding:0;cursor:pointer;font-size:clamp(26px,6.5vw,54px);line-height:1;color:#17202b}
+.light{background:#e8dfc9}.dark{background:#78917f}.square.selected{background:#e8cf63!important}.square.legal:after{content:"";position:absolute;width:23%;height:23%;border-radius:50%;background:#17202b65}.square.capture:after{width:82%;height:82%;border:4px solid #17202b75;background:transparent}
+.square:focus-visible{outline:3px solid #f7c948;outline-offset:-4px;z-index:2}
+.sidebar{display:grid;gap:12px}.status{font-weight:700;font-size:1.05rem}.muted{color:#adbdc9;font-size:.92rem}
+button.action{background:#e8bd4b;color:#18212a;border:0;border-radius:9px;padding:10px 13px;font:600 .95rem system-ui;cursor:pointer}
+button.action.secondary{background:#354b5b;color:#edf3f7;border:1px solid #526777}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#moves{max-height:190px;overflow:auto;padding-left:22px;color:#dce5eb;font-size:.9rem}
+.legend{display:flex;justify-content:space-between;color:#aebdca;font-size:.8rem;margin:7px 2px}
+.promo{display:none;position:fixed;inset:0;background:#0009;place-items:center;padding:20px}.promo.show{display:grid}.promo-box{background:#1b2935;border:1px solid #506779;border-radius:14px;padding:20px;text-align:center}.promo-box button{font-size:2rem;margin:5px}
+@media(max-width:680px){body{padding:12px}.game{grid-template-columns:1fr}.sidebar{grid-template-columns:1fr 1fr}.sidebar .wide{grid-column:1/-1}#board{width:100%;max-width:560px;margin:auto}.panel{padding:12px}}
+</style>
+</head>
+<body>
+<main>
+ <div class="top"><h1>♟ Xadrez</h1><span class="muted">Uma partida de cada vez</span></div>
+ <p class="sub">Toque em uma peça e depois na casa de destino.</p>
+ <section class="game">
+  <div>
+   <div class="legend"><span>PRETAS</span><span id="turnTop">Brancas jogam</span></div>
+   <div id="board" aria-label="Tabuleiro de xadrez"></div>
+   <div class="legend"><span>Brancas</span><span>Toque para selecionar</span></div>
+  </div>
+  <aside class="sidebar">
+   <div class="panel wide"><div class="status" id="status">Sua vez — brancas</div><p class="muted" id="hint">Você controla as peças brancas. Escolha uma peça para ver os movimentos possíveis.</p>
+    <div class="actions"><button class="action" id="new">Nova partida</button><button class="action secondary" id="undo">Desfazer</button></div>
+   </div>
+   <div class="panel"><strong>Modo de jogo</strong><p class="muted">Dois jogadores no mesmo aparelho. O modo contra computador será adicionado depois.</p></div>
+   <div class="panel"><strong>Movimentos</strong><ol id="moves"><li>A partida ainda não começou.</li></ol></div>
+  </aside>
+ </section>
+</main>
+<div class="promo" id="promo"><div class="promo-box"><h3>Escolha a promoção</h3><div id="promoChoices"></div></div></div>
+<script>
+const symbols={K:'♔',Q:'♕',R:'♖',B:'♗',N:'♘',P:'♙',k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'};
+const initial=()=>[
+ ['r','n','b','q','k','b','n','r'],Array(8).fill('p'),...Array.from({length:4},()=>Array(8).fill('')),Array(8).fill('P'),['R','N','B','Q','K','B','N','R']
+];
+let board=initial(),turn='w',selected=null,legal=[],history=[],records=[],ep=null,castle={K:true,Q:true,k:true,q:true},pending=null,over=false;
+const $=id=>document.getElementById(id);
+const cloneState=()=>({board:board.map(r=>r.slice()),turn,ep:ep&&ep.slice(),castle:{...castle},records:records.slice(),over});
+const restore=s=>{board=s.board.map(r=>r.slice());turn=s.turn;ep=s.ep&&s.ep.slice();castle={...s.castle};records=s.records.slice();over=s.over;selected=null;legal=[];render()};
+const side=p=>p?(p===p.toUpperCase()?'w':'b'):null;
+const inside=(r,c)=>r>=0&&r<8&&c>=0&&c<8;
+function king(color,b=board){let k=color==='w'?'K':'k';for(let r=0;r<8;r++)for(let c=0;c<8;c++)if(b[r][c]===k)return [r,c];return null}
+function attacked(r,c,by,b=board){
+ const pawn=by==='w'?'P':'p',pr=by==='w'?1:-1;
+ for(let dc of [-1,1]){let rr=r+pr,cc=c+dc;if(inside(rr,cc)&&b[rr][cc]===pawn)return true}
+ const knight=by==='w'?'N':'n';for(let [dr,dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]){let rr=r+dr,cc=c+dc;if(inside(rr,cc)&&b[rr][cc]===knight)return true}
+ const kingp=by==='w'?'K':'k';for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++){let rr=r+dr,cc=c+dc;if(inside(rr,cc)&&b[rr][cc]===kingp)return true}
+ const rays=[[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]];
+ for(let i=0;i<8;i++){let [dr,dc]=rays[i],rr=r+dr,cc=c+dc,step=1;while(inside(rr,cc)){let p=b[rr][cc];if(p){if(side(p)===by){let t=p.toLowerCase();if(t==='q'||(i<4&&t==='r')||(i>=4&&t==='b'))return true}break}rr+=dr;cc+=dc;step++}}
+ return false;
+}
+function inCheck(color,b=board){let k=king(color,b);return k?attacked(k[0],k[1],color==='w'?'b':'w',b):false}
+function pseudo(r,c){
+ const p=board[r][c],color=side(p),t=p.toLowerCase(),out=[];
+ if(!p||color!==turn)return out;
+ const add=(rr,cc)=>{if(!inside(rr,cc))return false;let q=board[rr][cc];if(q&&side(q)===color)return false;out.push([rr,cc]);return !q};
+ if(t==='p'){let d=color==='w'?-1:1,start=color==='w'?6:1;if(inside(r+d,c)&&!board[r+d][c]){out.push([r+d,c]);if(r===start&&!board[r+2*d][c])out.push([r+2*d,c])}for(let dc of [-1,1]){let rr=r+d,cc=c+dc;if(inside(rr,cc)&&((board[rr][cc]&&side(board[rr][cc])!==color)||(ep&&ep[0]===rr&&ep[1]===cc)))out.push([rr,cc])}}
+ if(t==='n'){for(let [dr,dc] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]])add(r+dr,c+dc)}
+ if(t==='k'){for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++)if(dr||dc)add(r+dr,c+dc);
+  const row=color==='w'?7:0,enemy=color==='w'?'b':'w';if(r===row&&!inCheck(color)){let ks=color==='w'?'K':'k',qs=color==='w'?'Q':'q';if(c===4&&castle[ks]&&!board[row][5]&&!board[row][6]&&board[row][7]===(color==='w'?'R':'r')&&!attacked(row,5,enemy)&&!attacked(row,6,enemy))out.push([row,6]);if(c===4&&castle[qs]&&!board[row][1]&&!board[row][2]&&!board[row][3]&&board[row][0]===(color==='w'?'R':'r')&&!attacked(row,3,enemy)&&!attacked(row,2,enemy))out.push([row,2])}}
+ if(['b','r','q'].includes(t)){let dirs=[];if(t!=='b')dirs.push([-1,0],[1,0],[0,-1],[0,1]);if(t!=='r')dirs.push([-1,-1],[-1,1],[1,-1],[1,1]);for(let [dr,dc] of dirs){let rr=r+dr,cc=c+dc;while(inside(rr,cc)){let q=board[rr][cc];if(q){if(side(q)!==color)out.push([rr,cc]);break}out.push([rr,cc]);rr+=dr;cc+=dc}}}
+ return out;
+}
+function legalMoves(r,c){let color=side(board[r][c]);return pseudo(r,c).filter(([rr,cc])=>{let b=board.map(x=>x.slice()),p=b[r][c];b[rr][cc]=p;b[r][c]='';if(p.toLowerCase()==='p'&&ep&&rr===ep[0]&&cc===ep[1]&&!board[rr][cc])b[rr+(color==='w'?1:-1)][cc]='';if(p.toLowerCase()==='k'&&Math.abs(cc-c)===2){let rook=b[rr][cc===6?7:0];b[rr][cc===6?5:3]=rook;b[rr][cc===6?7:0]=''}return !inCheck(color,b)})}
+function algebra(r,c){return 'abcdefgh'[c]+(8-r)}
+function move(r,c,rr,cc){
+ history.push(cloneState());let p=board[r][c],captured=board[rr][cc],color=side(p),kind=p.toLowerCase();
+ ep=null;
+ if(kind==='p'&&Math.abs(rr-r)===2)ep=[(rr+r)/2,c];
+ if(kind==='p'&&c!==cc&&!captured)board[rr+(color==='w'?1:-1)][cc]='';
+ if(kind==='k'&&Math.abs(cc-c)===2){let rook=board[rr][cc===6?7:0];board[rr][cc===6?5:3]=rook;board[rr][cc===6?7:0]=''}
+ board[rr][cc]=p;board[r][c]='';
+ if(kind==='k'){castle[color==='w'?'K':'k']=false;castle[color==='w'?'Q':'q']=false}
+ if(kind==='r'){if(r===7&&c===0)castle.Q=false;if(r===7&&c===7)castle.K=false;if(r===0&&c===0)castle.q=false;if(r===0&&c===7)castle.k=false}
+ if(captured==='R'){if(rr===7&&cc===0)castle.Q=false;if(rr===7&&cc===7)castle.K=false}
+ if(captured==='r'){if(rr===0&&cc===0)castle.q=false;if(rr===0&&cc===7)castle.k=false}
+ let notation=(p.toUpperCase()==='P'?'':p.toUpperCase())+algebra(r,c)+(captured?'x':'-')+algebra(rr,cc);
+ if(kind==='p'&&(rr===0||rr===7)){pending={r:rr,c:cc,color,notation};showPromotion();return}
+ finishMove(notation);
+}
+function finishMove(notation){turn=turn==='w'?'b':'w';let check=inCheck(turn),moves=allLegal();if(check)notation+='+ ';if(!moves.length){over=true;notation=check?notation+' xeque-mate':' empate por afogamento'}records.push(notation.trim());selected=null;legal=[];render()}
+function allLegal(){let arr=[];for(let r=0;r<8;r++)for(let c=0;c<8;c++)if(side(board[r][c])===turn)for(let m of legalMoves(r,c))arr.push([r,c,...m]);return arr}
+function showPromotion(){$('promoChoices').innerHTML='';for(let t of ['Q','R','B','N']){let b=document.createElement('button');b.className='action secondary';b.textContent=symbols[pending.color==='w'?t:t.toLowerCase()];b.onclick=()=>{board[pending.r][pending.c]=pending.color==='w'?t:t.toLowerCase();let n=pending.notation+'='+t;pending=null;$('promo').classList.remove('show');finishMove(n)};$('promoChoices').append(b)}$('promo').classList.add('show')}
+function choose(r,c){if(over)return;let p=board[r][c];if(selected){let target=legal.find(x=>x[0]===r&&x[1]===c);if(target){move(selected[0],selected[1],r,c);return}}
+ if(p&&side(p)===turn){selected=[r,c];legal=legalMoves(r,c)}else{selected=null;legal=[]}render()}
+function render(){
+ let el=$('board');el.innerHTML='';for(let r=0;r<8;r++)for(let c=0;c<8;c++){let s=document.createElement('button');s.className='square '+((r+c)%2?'dark':'light');s.setAttribute('aria-label',algebra(r,c)+(board[r][c]?' '+board[r][c]:' vazio'));if(selected&&selected[0]===r&&selected[1]===c)s.classList.add('selected');if(legal.some(m=>m[0]===r&&m[1]===c))s.classList.add(board[r][c]?'capture':'legal');s.textContent=symbols[board[r][c]]||'';s.onclick=()=>choose(r,c);el.append(s)}
+ let check=inCheck(turn);$('turnTop').textContent=turn==='w'?'Brancas jogam':'Pretas jogam';$('status').textContent=over?'Partida encerrada':(check?'Xeque! ':'')+(turn==='w'?'Vez das brancas':'Vez das pretas');$('hint').textContent=over?(check?'Xeque-mate. Fim da partida.':'Empate por afogamento.'):(selected?'Peça selecionada: escolha uma casa marcada.':'Selecione uma peça '+(turn==='w'?'branca':'preta')+'.');
+ $('moves').innerHTML='';if(!records.length){let li=document.createElement('li');li.textContent='A partida ainda não começou.';$('moves').append(li)}else records.forEach((m,i)=>{let li=document.createElement('li');li.textContent=(i%2===0?Math.floor(i/2)+1+'. ':'')+m;$('moves').append(li)});
+ $('undo').disabled=!history.length;$('undo').style.opacity=history.length?1:.45;
+}
+$('new').onclick=()=>{board=initial();turn='w';selected=null;legal=[];history=[];records=[];ep=null;castle={K:true,Q:true,k:true,q:true};over=false;pending=null;$('promo').classList.remove('show');render()};
+$('undo').onclick=()=>{if(history.length){let s=history.pop();restore(s)}};
+render();
+</script>
+</body></html>
